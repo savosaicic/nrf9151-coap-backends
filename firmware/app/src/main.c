@@ -229,8 +229,13 @@ static int client_handle_response(uint8_t *buf, int received)
 		strcpy(temp_buf, "EMPTY");
 	}
 
-	LOG_INF("CoAP response: code=0x%x token=0x%02x%02x payload=\"%s\"",
-		coap_header_get_code(&reply), token[1], token[0], temp_buf);
+  // Extract class and detail from return code
+  uint8_t code   = coap_header_get_code(&reply);
+  uint8_t class  = (code >> 5) & 0x07;  // First digit
+  uint8_t detail = code & 0x1F;         // Last two digits
+
+  LOG_INF("CoAP response: code=%d.%02d token=0x%02x%02x payload=\"%s\"",
+   class, detail, token[1], token[0], temp_buf);
 
 	return 0;
 }

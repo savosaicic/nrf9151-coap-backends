@@ -212,7 +212,7 @@ static void hnd_post_sensors(coap_resource_t *resource,
   }
 
   coap_pdu_set_code(response, COAP_RESPONSE_CODE_CREATED);
-  coap_add_data(response, 8, (const uint8_t *)"Stored.\n");
+  coap_add_data(response, 8, (const uint8_t *)"Stored.");
 }
 
 /*

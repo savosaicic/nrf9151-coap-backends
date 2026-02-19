@@ -6,3 +6,5 @@ server/coap-server
 
 # Server database file
 **/*.db
+
+**/compile_commands.json

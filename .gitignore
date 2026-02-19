@@ -1,0 +1,8 @@
+# Build outputs
+**/build/
+**/.cache/
+**/*.o
+server/coap-server
+
+# Server database file
+**/*.db

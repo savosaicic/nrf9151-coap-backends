@@ -259,7 +259,7 @@ int main(void)
   if (db_init() != 0) return (EXIT_FAILURE);
 
   coap_startup();
-  coap_set_log_level(COAP_LOG_INFO);
+  coap_set_log_level(COAP_LOG_DEBUG);
 
   /* Bind UDP 0.0.0.0:<PORT> */
   coap_address_t addr;

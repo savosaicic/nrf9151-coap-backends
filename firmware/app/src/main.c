@@ -1,11 +1,13 @@
-#include <errno.h>
+#include "coap3/coap.h"
+#include "coap3/coap_pdu.h"
+#include <stdint.h>
+#include <stdio.h>
 #include <string.h>
 
 #include <zephyr/kernel.h>
 #include <zephyr/logging/log.h>
-#include <zephyr/net/coap.h>
+#include <zephyr/net/net_core.h>
 #include <zephyr/net/socket.h>
-#include <zephyr/random/random.h>
 
 #include <dk_buttons_and_leds.h>
 #include <modem/lte_lc.h>
@@ -13,21 +15,22 @@
 
 LOG_MODULE_REGISTER(nrf9151_CoAP_Gateway, LOG_LEVEL_INF);
 
-#define COAP_VERSION      1
-#define COAP_MAX_MSG_LEN  1280
-#define TOKEN_LEN         sizeof(uint16_t)
+static K_SEM_DEFINE(lte_connected_sem, 0, 1);
+static K_SEM_DEFINE(send_sem, 0, 1);
+
+#define COAP_SERVER_URI                                                                            \
+	"coap://" CONFIG_COAP_SERVER_HOSTNAME                                                      \
+	":" STRINGIFY(CONFIG_COAP_SERVER_PORT) "/" CONFIG_COAP_TX_RESOURCE
 
 /* Dummy payload for testing */
-#define SENSOR_PAYLOAD \
-	"{\"sensor_id\":\"dev-01\",\"temp\":22.5,\"humidity\":60.1}"
+#define SENSOR_PAYLOAD "{\"sensor_id\":\"dev-01\",\"temp\":22.5,\"humidity\":60.1}"
 
-static K_SEM_DEFINE(lte_connected_sem, 0, 1);
+/* Set to 1 by the response handler to exit the io loop */
+static int quit;
 
-static uint8_t  coap_buf[COAP_MAX_MSG_LEN];
-static uint16_t next_token;
-static int      sock = -1;
-
-static struct sockaddr_storage server_addr;
+static coap_session_t *g_session = NULL;
+static coap_uri_t g_uri;
+static coap_address_t g_dst;
 
 static void lte_handler(const struct lte_lc_evt *const evt)
 {
@@ -37,18 +40,15 @@ static void lte_handler(const struct lte_lc_evt *const evt)
 		    evt->nw_reg_status != LTE_LC_NW_REG_REGISTERED_ROAMING) {
 			break;
 		}
-		LOG_INF("LTE registered: %s",
-			evt->nw_reg_status == LTE_LC_NW_REG_REGISTERED_HOME
-				? "home network"
-				: "roaming");
+		LOG_INF("LTE registered: %s", evt->nw_reg_status == LTE_LC_NW_REG_REGISTERED_HOME
+						      ? "home network"
+						      : "roaming");
 		k_sem_give(&lte_connected_sem);
 		break;
 
 	case LTE_LC_EVT_RRC_UPDATE:
 		LOG_INF("RRC mode: %s",
-			evt->rrc_mode == LTE_LC_RRC_MODE_CONNECTED
-				? "connected"
-				: "idle");
+			evt->rrc_mode == LTE_LC_RRC_MODE_CONNECTED ? "connected" : "idle");
 		break;
 
 	default:
@@ -81,169 +81,122 @@ static int modem_configure(void)
 	return 0;
 }
 
-static int server_resolve(void)
+int resolve_address(coap_str_const_t *host, uint16_t port, coap_address_t *dst,
+		    int scheme_hint_bits)
 {
-	int err;
-	struct addrinfo *res;
-	const struct addrinfo hints = {
-		.ai_family   = AF_INET,
-		.ai_socktype = SOCK_DGRAM,
-	};
-	char ipv4_addr[NET_IPV4_ADDR_LEN];
+	int ret = 0;
+	coap_addr_info_t *addr_info;
 
-	err = getaddrinfo(CONFIG_COAP_SERVER_HOSTNAME, NULL, &hints, &res);
-	if (err != 0) {
-		LOG_ERR("getaddrinfo failed: %d", err);
-		return -EIO;
+	addr_info = coap_resolve_address_info(host, port, port, port, port, AF_UNSPEC,
+					      scheme_hint_bits, COAP_RESOLVE_TYPE_REMOTE);
+	if (addr_info) {
+		ret = 1;
+		*dst = addr_info->addr;
 	}
 
-	if (res == NULL) {
-		LOG_ERR("No address found for host: %s", CONFIG_COAP_SERVER_HOSTNAME);
-		return -ENOENT;
-	}
-
-	struct sockaddr_in *srv = (struct sockaddr_in *)&server_addr;
-
-	srv->sin_family      = AF_INET;
-	srv->sin_port        = htons(CONFIG_COAP_SERVER_PORT);
-	srv->sin_addr.s_addr = ((struct sockaddr_in *)res->ai_addr)->sin_addr.s_addr;
-
-	inet_ntop(AF_INET, &srv->sin_addr.s_addr, ipv4_addr, sizeof(ipv4_addr));
-	LOG_INF("Server resolved: %s:%d", ipv4_addr, CONFIG_COAP_SERVER_PORT);
-
-	freeaddrinfo(res);
-
-	return 0;
+	coap_free_address_info(addr_info);
+	return ret;
 }
 
-static int client_init(void)
+static coap_response_t response_handler(coap_session_t *session, const coap_pdu_t *sent,
+					const coap_pdu_t *received, const coap_mid_t id)
 {
-	int err;
+	const uint8_t *data;
+	size_t len, offset, total;
 
-	sock = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
-	if (sock < 0) {
-		LOG_ERR("Failed to create UDP socket: %d", errno);
-		return -errno;
+	ARG_UNUSED(session);
+	ARG_UNUSED(sent);
+	ARG_UNUSED(id);
+
+	if (coap_get_data_large(received, &len, &data, &offset, &total)) {
+		/* Print whatever payload arrived */
+		printf("Response (%zu/%zu bytes): %*.*s", len + offset, total, (int)len, (int)len,
+		       (const char *)data);
+		if (len + offset == total) {
+			printf("\n");
+			quit = 1; /* signal the io loop to stop */
+		}
 	}
-
-	err = connect(sock, (struct sockaddr *)&server_addr,
-		      sizeof(struct sockaddr_in));
-	if (err < 0) {
-		LOG_ERR("connect() failed: %d", errno);
-		return -errno;
-	}
-
-	next_token = (uint16_t)sys_rand32_get();
-	LOG_INF("CoAP client initialized");
-
-	return 0;
+	return COAP_RESPONSE_OK;
 }
 
-static int client_post_send(void)
+static int coap_client_init_session(coap_context_t *ctx)
 {
-	int err;
-	struct coap_packet request;
-	const uint8_t content_format = COAP_CONTENT_FORMAT_APP_JSON;
-	const char *payload          = SENSOR_PAYLOAD;
+	int len;
 
-	next_token = (uint16_t)sys_rand32_get();
-
-	err = coap_packet_init(&request, coap_buf, sizeof(coap_buf),
-			       COAP_VERSION, COAP_TYPE_NON_CON,
-			       TOKEN_LEN, (uint8_t *)&next_token,
-			       COAP_METHOD_POST, coap_next_id());
-	if (err < 0) {
-		LOG_ERR("Failed to init CoAP packet: %d", err);
-		return err;
-	}
-
-	err = coap_packet_append_option(&request, COAP_OPTION_URI_PATH,
-					(uint8_t *)CONFIG_COAP_TX_RESOURCE,
-					strlen(CONFIG_COAP_TX_RESOURCE));
-	if (err < 0) {
-		LOG_ERR("Failed to append URI-Path option: %d", err);
-		return err;
-	}
-
-	err = coap_packet_append_option(&request, COAP_OPTION_CONTENT_FORMAT,
-					&content_format, sizeof(content_format));
-	if (err < 0) {
-		LOG_ERR("Failed to append Content-Format option: %d", err);
-		return err;
-	}
-
-	err = coap_packet_append_payload_marker(&request);
-	if (err < 0) {
-		LOG_ERR("Failed to append payload marker: %d", err);
-		return err;
-	}
-
-	err = coap_packet_append_payload(&request, (uint8_t *)payload,
-					 strlen(payload));
-	if (err < 0) {
-		LOG_ERR("Failed to append payload: %d", err);
-		return err;
-	}
-
-	err = send(sock, request.data, request.offset, 0);
-	if (err < 0) {
-		LOG_ERR("send() failed: %d", errno);
-		return -errno;
-	}
-
-	LOG_INF("CoAP POST sent (token 0x%04x)", next_token);
-
-	return 0;
-}
-
-static int client_handle_response(uint8_t *buf, int received)
-{
-	int err;
-	struct coap_packet reply;
-	uint8_t  token[8];
-	uint16_t token_len;
-	const uint8_t *payload;
-	uint16_t payload_len;
-	char temp_buf[128];
-
-	err = coap_packet_parse(&reply, buf, received, NULL, 0);
-	if (err < 0) {
-		LOG_ERR("Malformed CoAP response: %d", err);
-		return err;
-	}
-
-	token_len = coap_header_get_token(&reply, token);
-	if (token_len != TOKEN_LEN ||
-	    memcmp(&next_token, token, TOKEN_LEN) != 0) {
-		LOG_WRN("Token mismatch: received 0x%02x%02x", token[1], token[0]);
+	len = coap_split_uri((const uint8_t *)COAP_SERVER_URI, strlen(COAP_SERVER_URI), &g_uri);
+	if (len != 0) {
+		coap_log_warn("Failed to parse uri\n");
 		return 0;
 	}
 
-	payload = coap_packet_get_payload(&reply, &payload_len);
-	if (payload_len > 0) {
-		size_t copy_len = MIN(payload_len, sizeof(temp_buf) - 1);
-
-		memcpy(temp_buf, payload, copy_len);
-		temp_buf[copy_len] = '\0';
-	} else {
-		strcpy(temp_buf, "EMPTY");
+	len = resolve_address(&g_uri.host, g_uri.port, &g_dst, 1 << g_uri.scheme);
+	// len = resolve_address(&g_uri.host, g_uri.port, &g_dst, 1 << g_uri.scheme);
+	if (len <= 0) {
+		coap_log_warn("Failed to resolve address\n");
+		return 0;
 	}
 
-  // Extract class and detail from return code
-  uint8_t code   = coap_header_get_code(&reply);
-  uint8_t class  = (code >> 5) & 0x07;  // First digit
-  uint8_t detail = code & 0x1F;         // Last two digits
+	g_session = coap_new_client_session3(ctx, NULL, &g_dst, COAP_PROTO_UDP, NULL, NULL, NULL);
+	if (!g_session) {
+		coap_log_warn("Failed to create session\n");
+		return 0;
+	}
 
-  LOG_INF("CoAP response: code=%d.%02d token=0x%02x%02x payload=\"%s\"",
-   class, detail, token[1], token[0], temp_buf);
+	coap_register_response_handler(ctx, response_handler);
+	return 1;
+}
 
+static int coap_client_send(coap_context_t *ctx)
+{
+	coap_pdu_t *pdu = NULL;
+	coap_optlist_t *optlist = NULL;
+	unsigned char buf[100];
+	int len;
+
+	pdu = coap_pdu_init(COAP_MESSAGE_CON, COAP_REQUEST_CODE_POST,
+			    coap_new_message_id(g_session), coap_session_max_pdu_size(g_session));
+	if (!pdu) {
+		coap_log_warn("Failed to create PDU\n");
+		goto fail;
+	}
+
+	len = coap_uri_into_options(&g_uri, &g_dst, &optlist, 1, buf, sizeof(buf));
+	if (len) {
+		coap_log_warn("Failed to create options\n");
+		goto fail;
+	}
+
+	if (optlist && coap_add_optlist_pdu(pdu, &optlist) != 1) {
+		coap_log_warn("Failed to add options to PDU\n");
+		goto fail;
+	}
+
+	uint8_t fmt_buf[2];
+	size_t fmt_len =
+		coap_encode_var_safe(fmt_buf, sizeof(fmt_buf), COAP_MEDIATYPE_APPLICATION_JSON);
+	coap_add_option(pdu, COAP_OPTION_CONTENT_FORMAT, fmt_len, fmt_buf);
+
+	const char *body = SENSOR_PAYLOAD;
+	coap_add_data(pdu, strlen(body), body);
+
+	if (coap_send(g_session, pdu) == COAP_INVALID_MID) {
+		coap_log_warn("Failed to send PDU\n");
+		goto fail;
+	}
+
+	coap_delete_optlist(optlist);
+	return 1;
+
+fail:
+	coap_delete_optlist(optlist);
 	return 0;
 }
 
 static void button_handler(uint32_t button_state, uint32_t has_changed)
 {
 	if ((has_changed & DK_BTN1_MSK) && (button_state & DK_BTN1_MSK)) {
-		(void)client_post_send();
+		k_sem_give(&send_sem);
 	}
 }
 
@@ -266,39 +219,48 @@ int main(void)
 		return err;
 	}
 
-	err = server_resolve();
-	if (err) {
-		LOG_ERR("Server resolve failed: %d", err);
-		return err;
+	coap_startup();
+	coap_set_log_level(COAP_LOG_WARN);
+
+	coap_context_t *ctx = coap_new_context(NULL);
+	if (!ctx) {
+		LOG_ERR("Failed to create CoAP context");
+		goto finish;
+	}
+	coap_context_set_block_mode(ctx, COAP_BLOCK_USE_LIBCOAP);
+
+	if (!coap_client_init_session(ctx)) {
+		LOG_ERR("Failed to initialize CoAP session");
+		goto finish;
 	}
 
-	err = client_init();
-	if (err) {
-		LOG_ERR("Client init failed: %d", err);
-		return err;
-	}
+	LOG_INF("Press button 1 to send a CoAP request");
 
 	while (true) {
-		int received = recv(sock, coap_buf, sizeof(coap_buf), 0);
+		/* Wait for button press */
+		k_sem_take(&send_sem, K_FOREVER);
 
-		if (received < 0) {
-			LOG_ERR("recv() error: %d", errno);
-			break;
-		}
+		LOG_INF("Button pressed, sending CoAP request...");
+		quit = 0; /* reset for next response */
 
-		if (received == 0) {
-			LOG_DBG("Empty datagram received");
+		if (!coap_client_send(ctx)) {
+			LOG_ERR("Failed to send CoAP request");
 			continue;
 		}
 
-		err = client_handle_response(coap_buf, received);
-		if (err < 0) {
-			LOG_ERR("Failed to handle response: %d", err);
-			break;
+		/* Drive I/O until response arrives or 5 s timeout */
+		int64_t deadline = k_uptime_get() + 5000;
+		while (quit == 0 && k_uptime_get() < deadline) {
+			coap_io_process(ctx, 500);
+		}
+
+		if (quit == 0) {
+			LOG_WRN("No response received within timeout");
 		}
 	}
 
-	(void)close(sock);
-
+finish:
+	coap_free_context(ctx);
+	coap_cleanup();
 	return 0;
 }

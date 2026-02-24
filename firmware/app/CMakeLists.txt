@@ -5,7 +5,11 @@ project(nrf9151_CoAP_Gateway)
 
 target_include_directories(app PRIVATE include)
 
-target_sources(app PRIVATE
-  src/main.c
-  src/coap_zephyr.c
-)
+target_sources(app PRIVATE src/main.c)
+
+# CoAP backend — only the selected implementation is compiled
+if(CONFIG_USE_LIBCOAP)
+  target_sources(app PRIVATE src/coap_libcoap.c)
+else()
+  target_sources(app PRIVATE src/coap_zephyr.c)
+endif()

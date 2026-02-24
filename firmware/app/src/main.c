@@ -9,7 +9,11 @@
 
 LOG_MODULE_REGISTER(nrf9151_CoAP_Gateway, LOG_LEVEL_INF);
 
+#if defined(CONFIG_USE_LIBCOAP)
+static const coap_backend_t *backend = &coap_backend_libcoap;
+#else
 static const coap_backend_t *backend = &coap_backend_zephyr;
+#endif
 
 static K_SEM_DEFINE(send_sem, 0, 1);
 

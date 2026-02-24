@@ -28,4 +28,7 @@ typedef struct coap_backend_s {
 /* Zephyr native CoAP backend → coap_zephyr.c */
 extern const coap_backend_t coap_backend_zephyr;
 
+/* libcoap backend            →  coap_libcoap.c */
+extern const coap_backend_t coap_backend_libcoap;
+
 #endif /* COAP_BACKEND_H */

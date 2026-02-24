@@ -1,5 +1,17 @@
 menu "lte-coap-gateway"
 
+config USE_LIBCOAP
+	bool "Use libcoap3 instead of the Zephyr native CoAP library"
+	default n
+	help
+	  When enabled, coap_libcoap.c is compiled and the libcoap3 session-
+	  based API is used (coap3/coap.h). Apply the prj-libcoap.conf overlay
+	  alongside this option to enable the required networking dependencies.
+
+	  When disabled (default), coap_zephyr.c is compiled and the Zephyr
+	  native CoAP stack (<zephyr/net/coap.h>) is used over a plain UDP
+	  socket.
+
 config COAP_SERVER_HOSTNAME
 	string "CoAP server hostname"
 

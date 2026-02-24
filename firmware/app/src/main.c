@@ -13,6 +13,8 @@
 
 LOG_MODULE_REGISTER(nrf9151_CoAP_Gateway, LOG_LEVEL_INF);
 
+static K_SEM_DEFINE(send_sem, 0, 1);
+
 #define COAP_VERSION      1
 #define COAP_MAX_MSG_LEN  1280
 #define TOKEN_LEN         sizeof(uint16_t)
@@ -243,7 +245,7 @@ static int client_handle_response(uint8_t *buf, int received)
 static void button_handler(uint32_t button_state, uint32_t has_changed)
 {
 	if ((has_changed & DK_BTN1_MSK) && (button_state & DK_BTN1_MSK)) {
-		(void)client_post_send();
+		k_sem_give(&send_sem);
 	}
 }
 
@@ -279,6 +281,16 @@ int main(void)
 	}
 
 	while (true) {
+		/* Wait for button press */
+		k_sem_take(&send_sem, K_FOREVER);
+
+		LOG_INF("Button pressed, sending CoAP request...");
+		err = client_post_send();
+		if (err) {
+			LOG_ERR("Fail sending CoAP request");
+			continue;
+		}
+
 		int received = recv(sock, coap_buf, sizeof(coap_buf), 0);
 
 		if (received < 0) {

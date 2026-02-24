@@ -108,20 +108,37 @@ west flash
 ## Server Setup
 Make sure UDP port `5683` is reachable on your server (firewall / port forwarding).
 
-### 1. Install libcoap
+### Native build
+
+#### 1. Install dependencies
 ```bash
 sudo apt install libcoap3-dev libcjson-dev libsqlite3-dev
 ```
 
-### 2. Build the server
+#### 2. Build
 ```bash
 cd server/
 make
 ```
 
-### 3. Run the server
+#### 3. Run
 ```bash
 ./coap_sensor_server
 ```
+
+### Docker
+
+#### 1. Build the image
+```bash
+cd server/
+docker build -t coap-sensor-server .
+```
+
+#### 2. Run the container
+```bash
+docker run --rm -p 5683:5683/udp coap-sensor-server
+```
+
+---
 
 Incoming POST payloads will be printed to stdout as they arrive and stored in sensors.db.

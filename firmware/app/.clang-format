@@ -28,7 +28,7 @@ AttributeMacros:
   - __subsystem
 BitFieldColonSpacing: After
 BreakBeforeBraces: Linux
-ColumnLimit: 100
+ColumnLimit: 80
 ConstructorInitializerIndentWidth: 2
 ContinuationIndentWidth: 2
 ForEachMacros:
@@ -119,4 +119,6 @@ WhitespaceSensitiveMacros:
 AlignConsecutiveAssignments: true
 
 # Align variable names across consecutive declarations
-AlignConsecutiveDeclarations: true
+AlignConsecutiveDeclarations:
+  Enabled: true
+  AlignFunctionPointers: true

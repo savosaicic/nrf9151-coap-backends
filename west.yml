@@ -16,4 +16,4 @@ manifest:
       path: modules/libcoap
 
   self:
-    path: nrf9151-lte-coap-gateway
+    path: nrf9151-coap-backends

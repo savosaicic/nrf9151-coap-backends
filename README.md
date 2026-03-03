@@ -1,4 +1,4 @@
-# nrf9151-lte-coap-gateway
+# nrf9151-coap-backends
 A minimal end-to-end demo using an nRF9151 DK running Zephyr RTOS to send sensor data over LTE-M via CoAP to a lightweight C server. The project doubles as a practical comparison between the Zephyr native CoAP stack and libcoap3, both exposed through a common backend interface. Intended as a learning starter.
 
 > **Note:** The firmware currently sends a hardcoded JSON stub.
@@ -13,7 +13,7 @@ A minimal end-to-end demo using an nRF9151 DK running Zephyr RTOS to send sensor
 ## Repository Structure
 
 ```
-nrf9151-lte-coap-gateway/
+nrf9151-coap-backends/
 │
 ├── west.yml                   # West manifest — pins the nRF Connect SDK version
 │
@@ -61,8 +61,8 @@ Only the selected backend is compiled into the firmware.
 ### 1. Prepare the workspace and initialise this repo
 
 ```bash
-mkdir nrf9151-lte-coap-gateway-ws && cd nrf9151-lte-coap-gateway-ws
-west init -m https://github.com/savosaicic/nrf9151-lte-coap-gateway --mr main
+mkdir nrf9151-coap-backends-ws && cd nrf9151-coap-backends-ws
+west init -m https://github.com/savosaicic/nrf9151-coap-backends --mr main
 west update
 pip install -r zephyr/scripts/requirements.txt
 ```
@@ -89,7 +89,7 @@ The default port is `5683` (standard CoAP) and the default resource is `sensors`
 
 ### Build & flash
 ```bash
-cd nrf9151-lte-coap-gateway
+cd nrf9151-coap-backends
 west build -b nrf9151dk/nrf9151/ns firmware/app
 west flash
 ```

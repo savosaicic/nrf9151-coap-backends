@@ -7,7 +7,7 @@
 
 #include "coap_backend.h"
 
-LOG_MODULE_REGISTER(nrf9151_CoAP_Gateway, LOG_LEVEL_INF);
+LOG_MODULE_REGISTER(nrf9151_CoAP_Backends, LOG_LEVEL_INF);
 
 #if defined(CONFIG_USE_LIBCOAP)
 static const coap_backend_t *backend = &coap_backend_libcoap;
